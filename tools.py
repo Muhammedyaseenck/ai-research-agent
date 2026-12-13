@@ -9,6 +9,14 @@ search = DuckDuckGoSearchResults(output_format="list", max_results=4)
 
 
 def search_web(query):
+    if isinstance(query, dict):
+        query = query.get("queries", query.get("query", ""))
+
+    if isinstance(query, list):
+        query = " ".join(query)
+
+    query = str(query)
+
     try:
         results = search.invoke(query)
     except Exception as e:
@@ -27,7 +35,7 @@ def search_web(query):
     return "\n\n".join(lines) if lines else "No web results found."
 
 
-search_tool = Tool(
+    search_tool = Tool(
     name="search",
     func=search_web,
     description="Search the web for current information. Returns titles, URLs and snippets."
