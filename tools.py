@@ -61,10 +61,11 @@ def search_wikipedia(query):
 
         results = search_response.json()["query"]["search"]
     except (requests.exceptions.RequestException, KeyError, ValueError) as e:
-        return (
-            f"Wikipedia search failed ({type(e).__name__}). "
-            "No Wikipedia results are available for this query."
-        )
+      print(f"Wikipedia search error: {e!r}")
+    return (
+        f"Wikipedia search failed ({type(e).__name__}). "
+        "No Wikipedia results are available for this query."
+    )
 
     if not results:
         return "No Wikipedia results found."
