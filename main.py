@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from langchain_google_genai import ChatGoogleGenerativeAI
+from google.genai.errors import APIError
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_classic.agents import create_tool_calling_agent, AgentExecutor
@@ -22,12 +23,11 @@ class ResearchResponse(BaseModel):
     tools_used: list[str]
 
 
-# 2. Initialize Gemini LLM
-llm = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash",
-    timeout=60,
-    max_retries=2,
-)
+# 2. Models to try, in order. If one returns 503/404, the next is used.
+MODEL_NAMES = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
 
 
 # 3. Initialize output parser
@@ -75,23 +75,31 @@ prompt = ChatPromptTemplate.from_messages(
 tools = [search_tool, wikipedia_tool]
 
 
-# 6. Create tool calling agent
-agent = create_tool_calling_agent(
-    llm=llm,
-    prompt=prompt,
-    tools=tools
-)
+# 6. Build an agent executor for a given model name
+def build_executor(model_name):
+    llm = ChatGoogleGenerativeAI(
+        model=model_name,
+        timeout=30,
+        max_retries=2,
+    )
+    agent = create_tool_calling_agent(
+        llm=llm,
+        prompt=prompt,
+        tools=tools
+    )
+    return AgentExecutor(
+        agent=agent,
+        tools=tools,
+        verbose=True,
+        return_intermediate_steps=True,  # keep a record of every tool call
+        max_iterations=6,                # stop runaway tool loops
+        handle_parsing_errors=True,      # don't crash on a malformed model reply
+    )
 
 
-# 7. Create Agent Executor
-agent_executor = AgentExecutor(
-    agent=agent,
-    tools=tools,
-    verbose=True,
-    return_intermediate_steps=True,  # keep a record of every tool call
-    max_iterations=6,                # stop runaway tool loops
-    handle_parsing_errors=True,      # don't crash on a malformed model reply
-)
+# Kept for compatibility in case other files import agent_executor
+agent_executor = build_executor(MODEL_NAMES[0])
+
 
 # Helper: read the agent's execution trace and return what really happened
 def collect_evidence(intermediate_steps):
@@ -104,6 +112,7 @@ def collect_evidence(intermediate_steps):
             if url not in sources:
                 sources.append(url)
     return tools_used, sources
+
 
 # Helper: turn Gemini's output into a clean JSON string
 def extract_text(output):
@@ -130,14 +139,33 @@ def extract_text(output):
 
     return text.strip()
 
-# 8. Reusable function: run the agent and return a structured result
+
+# 7. Reusable function: run the agent and return a structured result
 def run_agent(query, chat_history=None):
-    raw_response = agent_executor.invoke(
-        {
-            "query": query,
-            "chat_history": chat_history or [],
-        }
-    )
+    raw_response = None
+    last_error = None
+
+    # Try each model in turn until one works
+    for name in MODEL_NAMES:
+        try:
+            raw_response = build_executor(name).invoke(
+                {
+                    "query": query,
+                    "chat_history": chat_history or [],
+                }
+            )
+            break
+        except APIError as e:
+            last_error = e
+
+            if e.code == 503 and name != MODEL_NAMES[-1]:
+                print(f"{name} temporarily unavailable (503). Trying next free model...")
+                continue
+
+            raise
+
+    if raw_response is None:
+        raise last_error
 
     # Parse the structured response
     structured_response = parser.parse(
@@ -158,10 +186,10 @@ def run_agent(query, chat_history=None):
             "verified against retrieved sources."
         )
 
-    return structured_response 
+    return structured_response
 
 
-# 9. Terminal mode (only runs when you type: python main.py)
+# 8. Terminal mode (only runs when you type: python main.py)
 if __name__ == "__main__":
 
     query = input("What can I help you research? ")

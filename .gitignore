@@ -1,3 +1,6 @@
+# Local backups (not part of the deployed application)
+backend/app_before_visitor_security.py
+backend/database_before_visitor_security.py
 venv/
 .env
 __pycache__/
