@@ -5,6 +5,7 @@ import os
 import secrets
 import sys
 import uuid
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
+
 # Load environment variables from the project root.
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_DIR / ".env")
@@ -24,9 +26,11 @@ sys.path.append(str(PROJECT_DIR))
 from main import run_agent, ResearchResponse
 from backend import database
 
+
 FRONTEND_DIR = PROJECT_DIR / "frontend"
 
 COOKIE_SECRET = os.getenv("VISITOR_COOKIE_SECRET")
+
 if not COOKIE_SECRET:
     raise RuntimeError("VISITOR_COOKIE_SECRET is not configured.")
 
@@ -95,10 +99,12 @@ def get_or_create_visitor(request: Request):
                 and hmac.compare_digest(signature, expected)
             ):
                 return visitor_id, None
+
         except ValueError:
             pass
 
     visitor_id = secrets.token_urlsafe(32)
+
     return visitor_id, sign_visitor_id(visitor_id)
 
 
@@ -114,6 +120,7 @@ def visitor_database_id(visitor_id: str) -> str:
 @app.middleware("http")
 async def visitor_cookie_middleware(request: Request, call_next):
     visitor_id, new_cookie = get_or_create_visitor(request)
+
     request.state.visitor_id = visitor_database_id(visitor_id)
 
     response = await call_next(request)
@@ -143,15 +150,25 @@ def build_chat_history(messages: list[dict]):
 
     for message in messages:
         if message["role"] == "user":
-            history.append(HumanMessage(content=message["content"]))
+            history.append(
+                HumanMessage(content=message["content"])
+            )
         else:
-            history.append(AIMessage(content=message["content"]))
+            history.append(
+                AIMessage(content=message["content"])
+            )
 
     return history
 
 
-def get_conversation_or_404(conv_id: str, owner_id: str) -> dict:
-    conversation = database.get_conversation(conv_id, owner_id)
+def get_conversation_or_404(
+    conv_id: str,
+    owner_id: str,
+) -> dict:
+    conversation = database.get_conversation(
+        conv_id,
+        owner_id,
+    )
 
     if conversation is None:
         raise HTTPException(
@@ -170,7 +187,10 @@ def set_usage_headers(response: Response, remaining: int):
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "message": "Backend is running"}
+    return {
+        "status": "ok",
+        "message": "Backend is running",
+    }
 
 
 @app.get("/api/usage")
@@ -182,7 +202,10 @@ def get_usage(request: Request):
     )
 
 
-@app.post("/api/conversations", response_model=ConversationSummary)
+@app.post(
+    "/api/conversations",
+    response_model=ConversationSummary,
+)
 def create_conversation(request: Request):
     conv_id = str(uuid.uuid4())
     created_at = now_iso()
@@ -210,14 +233,19 @@ def create_conversation(request: Request):
     response_model=list[ConversationSummary],
 )
 def list_conversations(request: Request):
-    return database.list_conversations(request.state.visitor_id)
+    return database.list_conversations(
+        request.state.visitor_id
+    )
 
 
 @app.get(
     "/api/conversations/{conv_id}",
     response_model=ConversationDetail,
 )
-def get_conversation(conv_id: str, request: Request):
+def get_conversation(
+    conv_id: str,
+    request: Request,
+):
     return get_conversation_or_404(
         conv_id,
         request.state.visitor_id,
@@ -225,7 +253,10 @@ def get_conversation(conv_id: str, request: Request):
 
 
 @app.delete("/api/conversations/{conv_id}")
-def delete_conversation(conv_id: str, request: Request):
+def delete_conversation(
+    conv_id: str,
+    request: Request,
+):
     deleted = database.delete_conversation(
         conv_id,
         request.state.visitor_id,
@@ -240,7 +271,10 @@ def delete_conversation(conv_id: str, request: Request):
     return {"deleted": conv_id}
 
 
-@app.post("/api/chat", response_model=ChatResponse)
+@app.post(
+    "/api/chat",
+    response_model=ChatResponse,
+)
 def chat(
     request: ChatRequest,
     http_request: Request,
@@ -270,10 +304,16 @@ def chat(
     if not usage["allowed"]:
         raise HTTPException(
             status_code=429,
-            detail="Research is temporarily unavailable. Please try again tomorrow.",
+            detail=(
+                "Research is temporarily unavailable. "
+                "Please try again tomorrow."
+            ),
         )
 
-    set_usage_headers(response, usage["remaining"])
+    set_usage_headers(
+        response,
+        usage["remaining"],
+    )
 
     history = (
         build_chat_history(conversation["messages"])
@@ -287,10 +327,17 @@ def chat(
             request.message,
             chat_history=history,
         )
-    except Exception:
+
+    except Exception as e:
+        print(f"Agent execution failed: {type(e).__name__}: {e}")
+        traceback.print_exc()
+
         raise HTTPException(
             status_code=503,
-            detail="Research is temporarily unavailable. Please try again tomorrow.",
+            detail=(
+                "Research is temporarily unavailable. "
+                "Please try again tomorrow."
+            ),
         )
 
     # Save the successful exchange.
@@ -324,7 +371,9 @@ def chat(
 
 @app.get("/", include_in_schema=False)
 def serve_index():
-    return FileResponse(FRONTEND_DIR / "index.html")
+    return FileResponse(
+        FRONTEND_DIR / "index.html"
+    )
 
 
 app.mount(
